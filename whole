@@ -1,0 +1,192 @@
+import { useEffect, useState } from 'react';
+import { base44 } from '@/api/base44Client';
+import { useAuth } from '@/lib/AuthContext';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
+import { ShieldCheck, Plus, Trash2, CheckCircle2, XCircle, Megaphone } from 'lucide-react';
+import { format } from 'date-fns';
+
+export default function AdminPage() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState('appeals');
+  const [appeals, setAppeals] = useState([]);
+  const [ads, setAds] = useState([]);
+  const [adForm, setAdForm] = useState({ title: '', description: '', image_url: '', link_url: '', coin_reward: 5, ad_type: 'banner', status: 'active' });
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    base44.entities.CheckIn.filter({ status: 'appealed' }, '-created_date', 50).then(setAppeals);
+    base44.entities.RewardAd.list('-created_date', 50).then(setAds);
+  }, []);
+
+  if (user?.role !== 'admin') {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 gap-4">
+        <ShieldCheck className="w-12 h-12 text-muted-foreground" />
+        <p className="text-muted-foreground">Admin access required.</p>
+      </div>
+    );
+  }
+
+  const handleApproveAppeal = async (checkin) => {
+    await base44.entities.CheckIn.update(checkin.id, { status: 'approved', points_awarded: checkin.points_awarded || 10 });
+    setAppeals(prev => prev.filter(a => a.id !== checkin.id));
+    toast.success('Appeal approved — points awarded!');
+  };
+
+  const handleRejectAppeal = async (checkin) => {
+    await base44.entities.CheckIn.update(checkin.id, { status: 'flagged' });
+    setAppeals(prev => prev.filter(a => a.id !== checkin.id));
+    toast.error('Appeal rejected.');
+  };
+
+  const handleCreateAd = async () => {
+    if (!adForm.title) return toast.error('Ad title is required');
+    setLoading(true);
+    const ad = await base44.entities.RewardAd.create(adForm);
+    setAds(prev => [ad, ...prev]);
+    setAdForm({ title: '', description: '', image_url: '', link_url: '', coin_reward: 5, ad_type: 'banner', status: 'active' });
+    setLoading(false);
+    toast.success('Ad created!');
+  };
+
+  const handleDeleteAd = async (id) => {
+    await base44.entities.RewardAd.delete(id);
+    setAds(prev => prev.filter(a => a.id !== id));
+    toast.success('Ad deleted.');
+  };
+
+  const handleToggleAd = async (ad) => {
+    const newStatus = ad.status === 'active' ? 'paused' : 'active';
+    await base44.entities.RewardAd.update(ad.id, { status: newStatus });
+    setAds(prev => prev.map(a => a.id === ad.id ? { ...a, status: newStatus } : a));
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex items-center gap-3">
+        <ShieldCheck className="w-7 h-7 text-primary" />
+        <div>
+          <h1 className="font-heading text-3xl font-bold">Admin Panel</h1>
+          <p className="text-muted-foreground text-sm">Manage appeals and reward ads</p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-2 border-b border-border">
+        {[['appeals', `Appeals (${appeals.length})`], ['ads', 'Manage Ads'], ['create', 'Create Ad']].map(([key, label]) => (
+          <button key={key} onClick={() => setTab(key)}
+            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${tab === key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Appeals */}
+      {tab === 'appeals' && (
+        <div className="space-y-4">
+          {appeals.length === 0 && <p className="text-muted-foreground text-sm">No pending appeals.</p>}
+          {appeals.map(c => (
+            <div key={c.id} className="bg-card border border-border rounded-xl p-5 flex gap-4">
+              {c.proof_url && <img src={c.proof_url} alt="proof" className="w-20 h-20 rounded-xl object-cover flex-shrink-0" />}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="font-semibold">{c.habit_name}</span>
+                  <Badge className="bg-accent/15 text-accent">appealed</Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mb-1">AI: {c.ai_verdict}</p>
+                {c.appeal_note && <p className="text-xs text-foreground">User note: {c.appeal_note}</p>}
+                <p className="text-xs text-muted-foreground mt-1">{format(new Date(c.created_date), 'MMM d, yyyy h:mm a')}</p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Button size="sm" onClick={() => handleApproveAppeal(c)} className="bg-primary text-primary-foreground hover:bg-primary/90">
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" />Approve
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => handleRejectAppeal(c)} className="text-destructive border-destructive/40 hover:bg-destructive/10">
+                  <XCircle className="w-3.5 h-3.5 mr-1" />Reject
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Manage Ads */}
+      {tab === 'ads' && (
+        <div className="space-y-3">
+          {ads.length === 0 && <p className="text-muted-foreground text-sm">No ads yet.</p>}
+          {ads.map(ad => (
+            <div key={ad.id} className="bg-card border border-border rounded-xl p-4 flex items-center gap-4">
+              {ad.image_url && <img src={ad.image_url} alt={ad.title} className="w-14 h-14 rounded-xl object-cover flex-shrink-0" />}
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold truncate">{ad.title}</p>
+                <div className="flex items-center gap-2 mt-1">
+                  <Badge className="bg-secondary text-secondary-foreground capitalize">{ad.ad_type}</Badge>
+                  <span className="text-xs text-accent font-medium">+{ad.coin_reward} coins</span>
+                  <Badge className={ad.status === 'active' ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'}>{ad.status}</Badge>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => handleToggleAd(ad)}>
+                  {ad.status === 'active' ? 'Pause' : 'Activate'}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => handleDeleteAd(ad.id)} className="text-destructive hover:bg-destructive/10">
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Create Ad */}
+      {tab === 'create' && (
+        <div className="bg-card border border-border rounded-2xl p-6 space-y-5 max-w-lg">
+          <h2 className="font-heading font-semibold text-lg flex items-center gap-2"><Megaphone className="w-5 h-5 text-primary" />Create New Ad</h2>
+
+          <div className="space-y-1.5">
+            <Label>Title *</Label>
+            <Input placeholder="Ad title" value={adForm.title} onChange={e => setAdForm(f => ({ ...f, title: e.target.value }))} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Description</Label>
+            <Textarea placeholder="Brief ad description..." value={adForm.description} onChange={e => setAdForm(f => ({ ...f, description: e.target.value }))} rows={2} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Image URL</Label>
+            <Input placeholder="https://..." value={adForm.image_url} onChange={e => setAdForm(f => ({ ...f, image_url: e.target.value }))} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Link URL (click-through)</Label>
+            <Input placeholder="https://..." value={adForm.link_url} onChange={e => setAdForm(f => ({ ...f, link_url: e.target.value }))} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label>Coin Reward</Label>
+              <Input type="number" min={1} value={adForm.coin_reward} onChange={e => setAdForm(f => ({ ...f, coin_reward: Number(e.target.value) }))} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Ad Type</Label>
+              <Select value={adForm.ad_type} onValueChange={v => setAdForm(f => ({ ...f, ad_type: v }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="banner">Banner</SelectItem>
+                  <SelectItem value="reward">Reward</SelectItem>
+                  <SelectItem value="sponsored">Sponsored</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <Button onClick={handleCreateAd} disabled={loading} className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-11">
+            <Plus className="w-4 h-4 mr-2" />Create Ad
+          </Button>
+        </div>
+      )}
+    </div>
+  );
